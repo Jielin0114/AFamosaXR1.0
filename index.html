@@ -1,0 +1,653 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>A Famosa 3D Viewer</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+    }
+
+    body {
+      margin: 0;
+      height: 100vh;
+      overflow: hidden;
+      background: #000;
+      color: #fff;
+      touch-action: none;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+
+    /* Fullscreen Media & WebGL Layers */
+    #cam, #photo, #gl {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+    }
+
+    #cam, #photo {
+      object-fit: cover;
+    }
+
+    #cam { z-index: 1; }
+    #photo { z-index: 2; display: none; }
+    #gl { z-index: 3; display: none; }
+
+    /* Status / Error Banner */
+    #status-msg {
+      position: fixed;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      z-index: 5;
+      background: rgba(15, 23, 42, 0.85);
+      padding: 16px 24px;
+      border-radius: 12px;
+      text-align: center;
+      font-size: 15px;
+      max-width: 80vw;
+      display: none;
+    }
+
+    /* Controls */
+    .controls {
+      position: fixed;
+      bottom: 36px;
+      left: 0;
+      right: 0;
+      z-index: 10;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      gap: 16px;
+      pointer-events: none;
+    }
+
+    button {
+      pointer-events: auto;
+      border: none;
+      border-radius: 999px;
+      font-size: 16px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: transform 0.12s ease, opacity 0.15s ease;
+    }
+
+    button:active {
+      transform: scale(0.95);
+    }
+
+    #start {
+      padding: 14px 28px;
+      background: #0ea5e9;
+      color: #fff;
+      box-shadow: 0 4px 20px rgba(14, 165, 233, 0.4);
+    }
+
+    #capture {
+      display: none;
+      width: 72px;
+      height: 72px;
+      background: #fff;
+      border: 5px solid rgba(255, 255, 255, 0.4);
+      background-clip: padding-box;
+      box-shadow: 0 4px 20px rgba(0, 0, 0, 0.5);
+    }
+
+    #retake {
+      display: none;
+      position: fixed;
+      top: 20px;
+      left: 20px;
+      z-index: 10;
+      padding: 10px 18px;
+      background: rgba(15, 23, 42, 0.75);
+      color: #fff;
+      border: 1px solid rgba(255, 255, 255, 0.25);
+      backdrop-filter: blur(8px);
+      font-size: 14px;
+    }
+
+    /* Hint Dots */
+    .hint-dot {
+      position: fixed;
+      z-index: 15;
+      width: 28px;
+      height: 28px;
+      margin: -14px 0 0 -14px;
+      border-radius: 50%;
+      background: #0ea5e9;
+      border: 3px solid #fff;
+      display: none;
+      cursor: pointer;
+      box-shadow: 0 0 12px rgba(14, 165, 233, 0.9);
+    }
+
+    .hint-dot::after {
+      content: "";
+      position: absolute;
+      inset: -8px;
+      border-radius: 50%;
+      border: 2px solid #38bdf8;
+      animation: pulse-ring 1.6s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
+    }
+
+    @keyframes pulse-ring {
+      0% { transform: scale(0.7); opacity: 0.9; }
+      100% { transform: scale(1.8); opacity: 0; }
+    }
+
+    /* Tuned Screen Offsets per Angle */
+    #dot-90  { top: 48%; left: 72%; }
+    #dot-180 { top: 68%; left: 50%; }
+    #dot-270 { top: 48%; left: 28%; }
+
+    /* Info Card Modal */
+    #card {
+      position: fixed;
+      inset: 0;
+      z-index: 30;
+      display: none;
+      align-items: flex-end;
+      justify-content: center;
+    }
+
+    #card-bg {
+      position: absolute;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.55);
+      backdrop-filter: blur(3px);
+    }
+
+    #card-content {
+      position: relative;
+      z-index: 1;
+      width: 100%;
+      max-width: 480px;
+      background: #0f172a;
+      border-top: 1px solid rgba(255, 255, 255, 0.15);
+      border-radius: 22px 22px 0 0;
+      padding: 24px 24px 36px;
+      box-shadow: 0 -10px 30px rgba(0, 0, 0, 0.6);
+      animation: slide-up 0.22s ease-out;
+    }
+
+    @keyframes slide-up {
+      from { transform: translateY(100%); }
+      to   { transform: translateY(0); }
+    }
+
+    #close {
+      position: absolute;
+      top: 18px;
+      right: 18px;
+      width: 34px;
+      height: 34px;
+      background: rgba(255, 255, 255, 0.12);
+      color: #fff;
+      font-size: 16px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    #card-title {
+      display: block;
+      font-size: 20px;
+      font-weight: 700;
+      color: #f8fafc;
+      margin-bottom: 12px;
+      padding-right: 36px;
+    }
+
+    .card-row {
+      margin: 8px 0;
+      font-size: 14px;
+      line-height: 1.45;
+      color: #cbd5e1;
+    }
+
+    .card-row strong {
+      color: #38bdf8;
+      font-weight: 600;
+    }
+
+    #card-extra {
+      display: inline-block;
+      margin-top: 14px;
+      padding: 4px 10px;
+      background: rgba(14, 165, 233, 0.18);
+      color: #7dd3fc;
+      border-radius: 6px;
+      font-size: 12px;
+      font-weight: 600;
+    }
+  </style>
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://unpkg.com/three@0.168.0/build/three.module.js",
+      "three/addons/": "https://unpkg.com/three@0.168.0/examples/jsm/"
+    }
+  }
+  </script>
+</head>
+<body>
+  <video id="cam" autoplay playsinline muted></video>
+  <canvas id="photo"></canvas>
+  <canvas id="gl"></canvas>
+
+  <div id="status-msg"></div>
+
+  <button id="retake" type="button">Retake</button>
+
+  <div class="controls">
+    <button id="start" type="button">Open Camera</button>
+    <button id="capture" type="button" aria-label="Capture photo"></button>
+  </div>
+
+  <div id="dot-90" class="hint-dot" data-sector="1"></div>
+  <div id="dot-180" class="hint-dot" data-sector="2"></div>
+  <div id="dot-270" class="hint-dot" data-sector="3"></div>
+
+  <div id="card">
+    <div id="card-bg"></div>
+    <div id="card-content">
+      <button id="close" type="button" aria-label="Close card">✕</button>
+      <span id="card-title"></span>
+      <div class="card-row"><strong>Built:</strong> <span id="card-built"></span></div>
+      <div class="card-row"><strong>Location:</strong> <span id="card-location"></span></div>
+      <div class="card-row"><strong>Status:</strong> <span id="card-status"></span></div>
+      <div class="card-row"><strong>Note:</strong> <span id="card-note"></span></div>
+      <span id="card-extra"></span>
+    </div>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+    const camEl = document.getElementById('cam');
+    const photoCanvas = document.getElementById('photo');
+    const glCanvas = document.getElementById('gl');
+    const statusMsg = document.getElementById('status-msg');
+
+    const startBtn = document.getElementById('start');
+    const captureBtn = document.getElementById('capture');
+    const retakeBtn = document.getElementById('retake');
+    const closeBtn = document.getElementById('close');
+
+    const cardEl = document.getElementById('card');
+    const cardBg = document.getElementById('card-bg');
+    const cardFields = {
+      title: document.getElementById('card-title'),
+      built: document.getElementById('card-built'),
+      location: document.getElementById('card-location'),
+      status: document.getElementById('card-status'),
+      note: document.getElementById('card-note'),
+      extra: document.getElementById('card-extra'),
+    };
+
+    const dots = {
+      1: document.getElementById('dot-90'),
+      2: document.getElementById('dot-180'),
+      3: document.getElementById('dot-270'),
+    };
+
+    const SECTORS = {
+      1: {
+        center: 90,
+        title: 'A Famosa — Porta de Santiago',
+        built: '1511 — Portuguese',
+        location: 'Melaka, Malaysia',
+        status: 'One of the oldest surviving European architectural remains in Southeast Asia',
+        note: 'Gateway survives; fort demolished by the Dutch, saved by Stamford Raffles in 1808',
+        extra: 'Angle: 90° — Southwest face',
+      },
+      2: {
+        center: 180,
+        title: 'A Famosa — Courtyard',
+        built: '1512 — Expanded by Portuguese',
+        location: 'Melaka, Malaysia',
+        status: 'Former administrative heart of the Portuguese fort',
+        note: 'Housed barracks, storerooms, and the governor’s residence before the Dutch siege',
+        extra: 'Angle: 180° — Southeast face',
+      },
+      3: {
+        center: 270,
+        title: 'A Famosa — Bastion',
+        built: '1641 — Dutch occupation',
+        location: 'Melaka, Malaysia',
+        status: 'Reinforced corner bastion added after Dutch took control',
+        note: 'Cannons once faced the Straits of Malacca to defend against sea attack',
+        extra: 'Angle: 270° — Northeast face',
+      },
+    };
+
+    let mediaStream = null;
+    let yaw = 0;
+    let activeSector = 0;
+    let isDragging = false;
+    let lastPointerX = 0;
+
+    let renderer = null;
+    let scene = null;
+    let camera = null;
+    let activeObject = null;
+    let animFrameId = null;
+
+    function normalizeAngle(deg) {
+      return ((deg % 360) + 360) % 360;
+    }
+
+    function angularDistance(a, b) {
+      const diff = Math.abs(normalizeAngle(a) - normalizeAngle(b));
+      return diff > 180 ? 360 - diff : diff;
+    }
+
+    function showStatus(text) {
+      statusMsg.textContent = text;
+      statusMsg.style.display = text ? 'block' : 'none';
+    }
+
+    async function openCamera() {
+      showStatus('');
+      startBtn.style.display = 'none';
+
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        showStatus('Camera API unavailable. Open over HTTPS.');
+        startBtn.style.display = 'inline-block';
+        return;
+      }
+
+      try {
+        mediaStream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: 'environment' },
+          audio: false,
+        });
+      } catch (err) {
+        try {
+          mediaStream = await navigator.mediaDevices.getUserMedia({
+            video: true,
+            audio: false,
+          });
+        } catch (fallbackErr) {
+          showStatus('Camera access denied or unavailable. Please allow permissions and try again.');
+          startBtn.style.display = 'inline-block';
+          return;
+        }
+      }
+
+      camEl.srcObject = mediaStream;
+      camEl.style.display = 'block';
+      await camEl.play();
+      captureBtn.style.display = 'block';
+    }
+
+    function stopCameraStream() {
+      if (mediaStream) {
+        mediaStream.getTracks().forEach((track) => track.stop());
+        mediaStream = null;
+      }
+      camEl.srcObject = null;
+    }
+
+    function captureFrame() {
+      const w = camEl.videoWidth || window.innerWidth;
+      const h = camEl.videoHeight || window.innerHeight;
+
+      photoCanvas.width = w;
+      photoCanvas.height = h;
+      const ctx = photoCanvas.getContext('2d');
+      ctx.drawImage(camEl, 0, 0, w, h);
+
+      stopCameraStream();
+
+      camEl.style.display = 'none';
+      captureBtn.style.display = 'none';
+      photoCanvas.style.display = 'block';
+      glCanvas.style.display = 'block';
+      retakeBtn.style.display = 'block';
+
+      initThree();
+      updateDots();
+    }
+
+    function hideAllDots() {
+      Object.values(dots).forEach((dot) => {
+        dot.style.display = 'none';
+      });
+    }
+
+    function updateDots() {
+      if (activeSector !== 0) {
+        hideAllDots();
+        return;
+      }
+
+      let matchedSector = 0;
+      for (const [id, data] of Object.entries(SECTORS)) {
+        if (angularDistance(yaw, data.center) <= 15) {
+          matchedSector = Number(id);
+          break;
+        }
+      }
+
+      for (const [id, dot] of Object.entries(dots)) {
+        dot.style.display = Number(id) === matchedSector ? 'block' : 'none';
+      }
+    }
+
+    function openCard(sectorId) {
+      const data = SECTORS[sectorId];
+      if (!data) return;
+
+      activeSector = sectorId;
+      hideAllDots();
+
+      cardFields.title.textContent = data.title;
+      cardFields.built.textContent = data.built;
+      cardFields.location.textContent = data.location;
+      cardFields.status.textContent = data.status;
+      cardFields.note.textContent = data.note;
+      cardFields.extra.textContent = data.extra;
+
+      cardEl.style.display = 'flex';
+    }
+
+    function closeCard() {
+      cardEl.style.display = 'none';
+      activeSector = 0;
+      updateDots();
+    }
+
+    function initThree() {
+      if (animFrameId) {
+        cancelAnimationFrame(animFrameId);
+        animFrameId = null;
+      }
+
+      scene = new THREE.Scene();
+
+      const aspect = window.innerWidth / window.innerHeight;
+      camera = new THREE.PerspectiveCamera(45, aspect, 0.1, 100);
+      camera.position.set(0, 0, 3);
+
+      renderer = new THREE.WebGLRenderer({
+        canvas: glCanvas,
+        alpha: true,
+        antialias: true,
+      });
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+
+      const hemiLight = new THREE.HemisphereLight(0xffffff, 0x444444, 1);
+      scene.add(hemiLight);
+
+      const dirLight = new THREE.DirectionalLight(0xffffff, 0.8);
+      dirLight.position.set(2, 4, 3);
+      scene.add(dirLight);
+
+      loadModel();
+      animate();
+    }
+
+    function addLoadedModel(gltf) {
+      const model = gltf.scene;
+
+      const box = new THREE.Box3().setFromObject(model);
+      const center = box.getCenter(new THREE.Vector3());
+      const size = box.getSize(new THREE.Vector3());
+      const maxDim = Math.max(size.x, size.y, size.z) || 1;
+      const scale = 1.5 / maxDim;
+
+      model.position.sub(center);
+
+      const pivot = new THREE.Group();
+      pivot.scale.setScalar(scale);
+      pivot.add(model);
+      pivot.rotation.y = THREE.MathUtils.degToRad(yaw);
+
+      scene.add(pivot);
+      activeObject = pivot;
+    }
+
+    function addFallbackCube() {
+      const geometry = new THREE.BoxGeometry(1, 1, 1);
+      const material = new THREE.MeshStandardMaterial({ color: 0x0ea5e9 });
+      const cube = new THREE.Mesh(geometry, material);
+      cube.rotation.y = THREE.MathUtils.degToRad(yaw);
+
+      scene.add(cube);
+      activeObject = cube;
+    }
+
+    function loadModel() {
+      const loader = new GLTFLoader();
+      const candidatePaths = [
+        'a_famosa_v4/a_famosa_v4.glb',
+        'A-Famosa-XR/a_famosa_v4/a_famosa_v4.glb',
+      ];
+
+      function tryPath(index) {
+        if (index >= candidatePaths.length) {
+          console.error('GLB failed to load from all candidate paths, using fallback cube.');
+          addFallbackCube();
+          return;
+        }
+
+        loader.load(
+          candidatePaths[index],
+          (gltf) => addLoadedModel(gltf),
+          undefined,
+          (err) => {
+            console.warn(`Failed loading ${candidatePaths[index]}:`, err);
+            tryPath(index + 1);
+          }
+        );
+      }
+
+      tryPath(0);
+    }
+
+    function animate() {
+      animFrameId = requestAnimationFrame(animate);
+      if (renderer && scene && camera) {
+        renderer.render(scene, camera);
+      }
+    }
+
+    function disposeThree() {
+      if (animFrameId) {
+        cancelAnimationFrame(animFrameId);
+        animFrameId = null;
+      }
+      if (renderer) {
+        renderer.dispose();
+        renderer = null;
+      }
+      scene = null;
+      camera = null;
+      activeObject = null;
+    }
+
+    glCanvas.addEventListener('pointerdown', (e) => {
+      isDragging = true;
+      lastPointerX = e.clientX;
+      glCanvas.setPointerCapture(e.pointerId);
+    });
+
+    glCanvas.addEventListener('pointermove', (e) => {
+      if (!isDragging) return;
+      const deltaX = e.clientX - lastPointerX;
+      lastPointerX = e.clientX;
+
+      yaw = normalizeAngle(yaw + deltaX * 0.4);
+      if (activeObject) {
+        activeObject.rotation.y = THREE.MathUtils.degToRad(yaw);
+      }
+      updateDots();
+    });
+
+    glCanvas.addEventListener('pointerup', (e) => {
+      isDragging = false;
+      if (glCanvas.hasPointerCapture(e.pointerId)) {
+        glCanvas.releasePointerCapture(e.pointerId);
+      }
+    });
+
+    glCanvas.addEventListener('pointercancel', () => {
+      isDragging = false;
+    });
+
+    glCanvas.addEventListener(
+      'touchmove',
+      (e) => {
+        e.preventDefault();
+      },
+      { passive: false }
+    );
+
+    function retake() {
+      disposeThree();
+
+      glCanvas.style.display = 'none';
+      photoCanvas.style.display = 'none';
+      retakeBtn.style.display = 'none';
+      cardEl.style.display = 'none';
+      hideAllDots();
+
+      yaw = 0;
+      activeSector = 0;
+
+      openCamera();
+    }
+
+    startBtn.addEventListener('click', openCamera);
+    captureBtn.addEventListener('click', captureFrame);
+    retakeBtn.addEventListener('click', retake);
+
+    Object.entries(dots).forEach(([sectorId, dotEl]) => {
+      dotEl.addEventListener('click', (e) => {
+        e.stopPropagation();
+        openCard(Number(sectorId));
+      });
+    });
+
+    cardBg.addEventListener('click', closeCard);
+    closeBtn.addEventListener('click', closeCard);
+
+    window.addEventListener('resize', () => {
+      if (!renderer || !camera) return;
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    });
+  </script>
+</body>
+</html>
